@@ -32,57 +32,84 @@ PLAYER_RADIUS = 8   # Kích thước chấm cầu thủ
 BALL_RADIUS = 6     # Kích thước chấm bóng
 
 class TeamClassifier:
-    """Phân loại cầu thủ vào 2 đội dựa trên màu áo"""
-    def __init__(self, n_teams=2):
-        self.n_teams = n_teams
-        self.kmeans = KMeans(n_clusters=n_teams, random_state=42, n_init=10)
+    """Phân loại cầu thủ vào 2 đội và tách trọng tài dựa trên màu áo"""
+    def __init__(self):
+        self.n_clusters = 3  # Team 1, Team 2, và Referee
+        self.kmeans = KMeans(n_clusters=self.n_clusters, random_state=42, n_init=10)
         self.team_colors = []
+        self.cluster_map = {} # Mapping từ cluster index sang "team1", "team2", "referee"
         self.initialized = False
     
+    def is_green(self, color):
+        """Kiểm tra màu có phải là màu cỏ không (để lọc nhiễu)"""
+        b, g, r = color
+        # Trong BGR, màu cỏ có G cao hơn hẳn R và B
+        return g > r and g > b and g > 100
+
     def extract_jersey_color(self, frame, box):
-        """Trích xuất màu áo từ vùng upper body"""
+        """Trích xuất màu áo từ vùng upper body, lọc bỏ màu xanh cỏ"""
         try:
             x1, y1, x2, y2 = box
             h = y2 - y1
             w = x2 - x1
             
             # Lấy vùng upper body (30-60% chiều cao)
-            y_start = int(y1 + h * 0.3)
-            y_end = int(y1 + h * 0.6)
-            x_start = int(x1 + w * 0.25)
-            x_end = int(x2 - w * 0.25)
+            y_start = max(0, int(y1 + h * 0.2))
+            y_end = min(frame.shape[0], int(y1 + h * 0.5))
+            x_start = max(0, int(x1 + w * 0.2))
+            x_end = min(frame.shape[1], int(x2 - w * 0.2))
             
-            # Crop vùng áo
             jersey_region = frame[y_start:y_end, x_start:x_end]
             
             if jersey_region.size == 0:
                 return None
             
-            # Lấy màu trung bình (BGR)
-            avg_color = cv2.mean(jersey_region)[:3]
-            return avg_color
+            # Chuyển sang ảnh phẳng để lọc màu cỏ
+            pixels = jersey_region.reshape(-1, 3)
+            # Lọc bỏ các pixel quá giống màu xanh cỏ
+            non_green_pixels = np.array([p for p in pixels if not self.is_green(p)])
+            
+            if len(non_green_pixels) < 10: # Nếu quá ít pixel không phải cỏ, lấy trung bình cả vùng
+                return cv2.mean(jersey_region)[:3]
+            
+            return np.mean(non_green_pixels, axis=0)
             
         except:
             return None
     
     def fit(self, frame, player_boxes):
-        """Học màu áo của 2 đội từ frame đầu tiên"""
+        """Học màu áo từ các detections đầu tiên"""
         colors = []
         for box in player_boxes:
             color = self.extract_jersey_color(frame, box)
             if color is not None:
                 colors.append(color)
         
-        if len(colors) >= self.n_teams:
-            self.kmeans.fit(colors)
+        if len(colors) >= 5: # Cần ít nhất 5 người để phân loại
+            labels = self.kmeans.fit_predict(colors)
             self.team_colors = self.kmeans.cluster_centers_
+            
+            # Đếm số lượng trong mỗi cụm để tìm trọng tài
+            counts = np.bincount(labels, minlength=self.n_clusters)
+            # Cụm ít người nhất (thường là 1-2 người) là trọng tài
+            sorted_indices = np.argsort(counts) # index từ ít đến nhiều
+            
+            self.cluster_map = {
+                sorted_indices[0]: "referee",
+                sorted_indices[1]: "team1",
+                sorted_indices[2]: "team2"
+            }
+            
             self.initialized = True
-            print(f"✅ Đã phân loại {self.n_teams} đội!")
+            print(f"✅ Đã phân loại thành công:")
+            print(f"   - Referee cluster index: {sorted_indices[0]} ({counts[sorted_indices[0]]} người)")
+            print(f"   - Team 1 cluster index: {sorted_indices[1]} ({counts[sorted_indices[1]]} người)")
+            print(f"   - Team 2 cluster index: {sorted_indices[2]} ({counts[sorted_indices[2]]} người)")
             return True
         return False
     
     def predict(self, frame, box):
-        """Dự đoán đội của cầu thủ (0 hoặc 1)"""
+        """Dự đoán loại đối tượng: 0 (Team 1), 1 (Team 2), 2 (Referee), -1 (Unknown)"""
         if not self.initialized:
             return -1
         
@@ -90,8 +117,13 @@ class TeamClassifier:
         if color is None:
             return -1
         
-        team = self.kmeans.predict([color])[0]
-        return int(team)
+        cluster_idx = self.kmeans.predict([color])[0]
+        role = self.cluster_map.get(cluster_idx)
+        
+        if role == "team1": return 0
+        if role == "team2": return 1
+        if role == "referee": return 2
+        return -1
 
 class TacticalView:
     """Vẽ bản đồ chiến thuật"""
@@ -134,21 +166,24 @@ class TacticalView:
         return self.field.copy()
     
     def add_player(self, field, x, y, team, track_id=None):
-        """Thêm cầu thủ vào bản đồ"""
-        # Chọn màu theo đội
+        """Thêm cầu thủ/trọng tài vào bản đồ"""
+        # Chọn màu theo đội/vai trò
         if team == 0:
             color = TEAM1_COLOR
         elif team == 1:
             color = TEAM2_COLOR
+        elif team == 2:
+            color = (255, 255, 255) # White cho trọng tài trên mini-map
         else:
             color = UNKNOWN_COLOR
         
         # Vẽ chấm
-        cv2.circle(field, (int(x), int(y)), PLAYER_RADIUS, color, -1)
-        cv2.circle(field, (int(x), int(y)), PLAYER_RADIUS, (255, 255, 255), 1)
+        radius = PLAYER_RADIUS if team != 2 else PLAYER_RADIUS - 2
+        cv2.circle(field, (int(x), int(y)), radius, color, -1)
+        cv2.circle(field, (int(x), int(y)), radius, (0, 0, 0), 1)
         
         # Vẽ ID nếu có
-        if track_id is not None:
+        if track_id is not None and team != 2:
             cv2.putText(field, str(track_id), 
                        (int(x)-6, int(y)+4),
                        cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 255, 255), 1)
@@ -199,6 +234,9 @@ def draw_detections(frame, boxes, class_names, team_classifier):
                 elif team == 1:
                     color = TEAM2_COLOR
                     label_prefix = "Team2"
+                elif team == 2:
+                    color = (255, 255, 255) # White cho trọng tài
+                    label_prefix = "Referee"
                 else:
                     color = UNKNOWN_COLOR
                     label_prefix = "Player"
@@ -244,7 +282,7 @@ def main():
     print(f"✅ Model loaded!")
     
     # Initialize team classifier and tactical view
-    team_classifier = TeamClassifier(n_teams=2)
+    team_classifier = TeamClassifier()
     tactical_view = TacticalView()
     
     # Open video
@@ -333,11 +371,14 @@ def main():
                 # Add legend
                 cv2.putText(field, "Tactical View", (10, 15), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                cv2.circle(field, (20, FIELD_HEIGHT-60), 6, TEAM1_COLOR, -1)
-                cv2.putText(field, "Team 1", (30, FIELD_HEIGHT-55), 
+                cv2.circle(field, (20, FIELD_HEIGHT-80), 6, TEAM1_COLOR, -1)
+                cv2.putText(field, "Team 1", (30, FIELD_HEIGHT-75), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
-                cv2.circle(field, (20, FIELD_HEIGHT-40), 6, TEAM2_COLOR, -1)
-                cv2.putText(field, "Team 2", (30, FIELD_HEIGHT-35), 
+                cv2.circle(field, (20, FIELD_HEIGHT-60), 6, TEAM2_COLOR, -1)
+                cv2.putText(field, "Team 2", (30, FIELD_HEIGHT-55), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+                cv2.circle(field, (20, FIELD_HEIGHT-40), 5, (255, 255, 255), -1)
+                cv2.putText(field, "Referee", (30, FIELD_HEIGHT-35), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
                 cv2.circle(field, (20, FIELD_HEIGHT-20), 5, BALL_COLOR, -1)
                 cv2.putText(field, "Ball", (30, FIELD_HEIGHT-15), 
