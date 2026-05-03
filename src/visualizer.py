@@ -22,27 +22,59 @@ class Visualizer:
         cv2.circle(field, (self.field_width//2, self.field_height//2), 50, (255, 255, 255), 2)
         return field
 
-    def draw_tactical_view(self, players_info, ball_pos, frame_size):
+    def draw_tactical_view(self, players_info, ball_pos, frame_size, H=None):
         field = self.field_template.copy()
         fw, fh = frame_size
         
         # Draw players
         for p in players_info:
-            fx, fy = self.normalize_pos(p['pos'], fw, fh)
+            if H is not None:
+                # Use Homography for real-world meters
+                real_pos = self.transform_with_H(p['pos'], H)
+                if real_pos:
+                    fx, fy = self.map_meters_to_field(real_pos)
+                else: continue
+            else:
+                # Fallback to simple normalization
+                fx, fy = self.normalize_pos(p['pos'], fw, fh)
+                
             color = self.get_color_by_team(p['team'])
             radius = 8 if p['team'] != 2 else 6
             cv2.circle(field, (int(fx), int(fy)), radius, color, -1)
             cv2.circle(field, (int(fx), int(fy)), radius, (0, 0, 0), 1)
-            if p['id'] is not None and p['team'] != 2:
-                cv2.putText(field, str(p['id']), (int(fx)-6, int(fy)+4), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 255, 255), 1)
-        
+            
         # Draw ball
         if ball_pos:
-            bx, by = self.normalize_pos(ball_pos, fw, fh)
-            cv2.circle(field, (int(bx), int(by)), 6, BALL_COLOR, -1)
-            cv2.circle(field, (int(bx), int(by)), 6, (255, 255, 255), 1)
-            
+            if H is not None:
+                real_ball = self.transform_with_H(ball_pos, H)
+                if real_ball:
+                    bx, by = self.map_meters_to_field(real_ball)
+                    cv2.circle(field, (int(bx), int(by)), 6, BALL_COLOR, -1)
+                    cv2.circle(field, (int(bx), int(by)), 6, (255, 255, 255), 1)
+            else:
+                bx, by = self.normalize_pos(ball_pos, fw, fh)
+                cv2.circle(field, (int(bx), int(by)), 6, BALL_COLOR, -1)
+                
         return field
+
+    def transform_with_H(self, point, H):
+        """Transforms pixel (x, y) to meters (x, y) using H."""
+        try:
+            pt = np.array([point[0], point[1], 1.0]).reshape(3, 1)
+            res = np.dot(H, pt)
+            return (res[0][0] / res[2][0], res[1][0] / res[2][0])
+        except: return None
+
+    def map_meters_to_field(self, real_pos):
+        """Maps (105m, 68m) space to tactical view pixels."""
+        # 105m -> field_width, 68m -> field_height (with margins)
+        margin = 20
+        uw = self.field_width - 2 * margin
+        uh = self.field_height - 2 * margin
+        # Assuming FIFA pitch 105x68
+        fx = (real_pos[0] / 105.0) * uw + margin
+        fy = (real_pos[1] / 68.0) * uh + margin
+        return fx, fy
 
     def normalize_pos(self, pos, fw, fh):
         margin = 20
