@@ -1,29 +1,54 @@
-# Football Players Tracking
+# Football Players Tracking System
 
-A computer vision project for tracking football players and the ball, including tactical view generation using YOLOv11 and advanced tracking algorithms.
+A professional computer vision application for tracking football players, referees, and the ball using YOLOv11. It features automatic team classification, referee detection, and a real-time tactical bird's-eye view.
 
-## Features
-- **Player & Ball Tracking**: Real-time tracking of players and the football using YOLOv11.
-- **Ball Detection**: Specialized scripts for analyzing and detecting the ball.
-- **Tactical View**: Generation of a 2D tactical bird's-eye view of the pitch.
-- **Optimized for Kaggle**: Includes notebooks optimized for Kaggle environments.
+## 🚀 Features
+- **Modular Architecture**: Clean OOP design for easy extension.
+- **Player & Ball Tracking**: High-accuracy tracking using YOLOv11 and BoT-SORT.
+- **Smart Team Classification**: Uses 3-cluster KMeans with grass-color filtering to distinguish between Team A, Team B, and Referees.
+- **Tactical View**: 2D bird's-eye mapping of the game state.
+- **Comprehensive Testing**: Unit tests for core logic.
 
-## Project Structure
-- `track_with_ball_detection.py`: Main script for player and ball tracking.
-- `track_with_tactical_view.py`: Script for generating tactical views.
-- `track_video.py`: Basic video tracking utility.
-- `analyze_dataset_ball.py`: Script for dataset analysis related to ball detection.
-- `track_players_yolov11_*.ipynb`: Jupyter notebooks for training and optimization.
+## 📁 Project Structure
+```text
+Football-Players-Tracking/
+├── src/                  # Core source code
+│   ├── detector.py       # YOLO detection & tracking
+│   ├── classifier.py     # Team & Referee classification
+│   ├── visualizer.py     # Drawing & Tactical view logic
+│   └── main.py           # Entry point
+├── data/                 # Data storage
+│   ├── models/           # YOLO weights (.pt)
+│   └── samples/          # Input/Output videos
+├── configs/              # Configuration files
+├── notebooks/            # Research & development notebooks
+├── tests/                # Unit tests (pytest)
+├── requirements.txt      # Dependencies
+└── main.py               # Main application script
+```
 
-## Getting Started
-1. Install dependencies:
+## 🛠️ Installation
+1. Clone the repository and navigate to the folder.
+2. Install dependencies:
    ```bash
-   pip install ultralytics opencv-python numpy
-   ```
-2. Run the tracking script:
-   ```bash
-   python track_with_ball_detection.py
+   pip install -r requirements.txt
    ```
 
-## Note on Large Files
-Large files such as weights (`best.pt`) and processed videos (`.mp4`) are excluded from the repository to keep it lightweight. Please ensure you have the necessary model weights before running the scripts.
+## 🏃 Usage
+1. Place your model in `data/models/best.pt`.
+2. Place your video in `data/samples/`.
+3. Run the main processing script:
+   ```bash
+   python main.py
+   ```
+
+## 🧪 Testing
+Run the test suite to ensure everything is working correctly:
+```bash
+pytest tests/
+```
+
+## 📝 Roadmap
+- [ ] Implement Ball Interpolation for missing frames.
+- [ ] Add Homography-based pitch registration.
+- [ ] Integrate Team possession statistics.
